@@ -1,10 +1,11 @@
 import { apiRequest } from './client';
 import type { TestCaseDto, TestResultDto, PagedResult } from './types';
 
-export interface RunTestCaseResponse {
-  decision: TestResultDto['decision'];
-  matchedPolicies: string[];
-  executedAt: string;
+export interface RunTestCaseResponse extends TestResultDto {
+  /** How the input was read: "Simple JSON", "XACML JSON" or "XACML XML". */
+  requestFormat?: string;
+  /** The decision as a XACML 3.0 <Response>. */
+  responseXml?: string;
 }
 
 export const testCasesApi = {

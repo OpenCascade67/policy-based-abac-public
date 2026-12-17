@@ -33,6 +33,7 @@ import { scenariosApi } from '../api/scenarios';
 import { policiesApi } from '../api/policies';
 import type { TestCaseDto, ScenarioDto, PolicyDto } from '../api/types';
 import SlideOutDrawer from '../components/SlideOutDrawer';
+import { DecisionResult } from '../components/xacml/DecisionResult';
 
 export default function TestPolicies() {
   const [testCases, setTestCases] = useState<TestCaseDto[]>([]);
@@ -96,7 +97,7 @@ export default function TestPolicies() {
         inputData: testCase.inputData,
       });
       setTestResult(testCase.result
-        ? { decision: testCase.result.decision, matchedPolicies: testCase.result.matchedPolicies, executedAt: testCase.result.executedAt }
+        ? { ...testCase.result, obligations: testCase.result.obligations ?? [], advice: testCase.result.advice ?? [] }
         : null);
     } else {
       setEditingTestCase(null);
@@ -353,9 +354,11 @@ export default function TestPolicies() {
               label="Test Policy"
               onChange={e => setTestCaseForm({ ...testCaseForm, policyId: e.target.value })}
             >
-              <MenuItem value="all">All Policies</MenuItem>
+              <MenuItem value="all">All policies (those no policy set refers to, deny-overrides)</MenuItem>
               {policies.map(policy => (
-                <MenuItem key={policy.id} value={policy.id}>{policy.name}</MenuItem>
+                <MenuItem key={policy.id} value={policy.id}>
+                  {policy.name}{policy.document?.kind === 'PolicySet' ? ' (policy set)' : ''}
+                </MenuItem>
               ))}
             </Select>
           </FormControl>
@@ -369,7 +372,7 @@ export default function TestPolicies() {
           />
 
           <Box>
-            <Typography variant="subtitle2" gutterBottom>Input Data (JSON)</Typography>
+            <Typography variant="subtitle2" gutterBottom>Request: simple JSON, XACML JSON profile or XACML XML</Typography>
             <Paper variant="outlined" sx={{ height: 300 }}>
               <Editor
                 height="300px"
@@ -390,19 +393,7 @@ export default function TestPolicies() {
             {running ? 'Running...' : 'Run Test'}
           </Button>
 
-          {testResult && (
-            <Alert severity={testResult.decision === 'Permit' ? 'success' : testResult.decision === 'Deny' ? 'error' : 'warning'} sx={{ mt: 2 }}>
-              <Typography variant="subtitle2" gutterBottom>
-                Test Result: {testResult.decision}
-              </Typography>
-              <Typography variant="body2">
-                Matched Policies: {testResult.matchedPolicies.join(', ') || 'None'}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Executed at: {format(new Date(testResult.executedAt), 'PPpp')}
-              </Typography>
-            </Alert>
-          )}
+          {testResult && <DecisionResult result={testResult} />}
         </Box>
       </SlideOutDrawer>
 

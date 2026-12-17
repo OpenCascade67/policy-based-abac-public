@@ -4,6 +4,8 @@ import com.pap.service.PolicyService;
 import com.pap.service.export.ExportedFile;
 import com.pap.web.ContentDispositions;
 import com.pap.web.dto.PagedResult;
+import com.pap.web.dto.policy.ImportPolicyRequest;
+import com.pap.web.dto.policy.ImportPolicyResult;
 import com.pap.web.dto.policy.PolicyDto;
 import com.pap.web.dto.policy.PolicyRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,7 +65,15 @@ public class PolicyController {
         return ResponseEntity.noContent().build();
     }
 
-    @Operation(summary = "Download the policy as XACML", description = "format is 'xml' or 'json'")
+    @Operation(summary = "Add a policy or policy set from XACML 3.0 XML or PAP's JSON export",
+            description = "Refused (409) when a document with the same id and version exists, unless replace is true.")
+    @PostMapping("/import")
+    public ImportPolicyResult importDocument(@RequestBody ImportPolicyRequest request) {
+        return policyService.importDocument(request);
+    }
+
+    @Operation(summary = "Download the policy",
+            description = "format: 'xml' (XACML 3.0), 'json' (PAP's JSON form, which import reads) or 'md' (a plain-English summary)")
     @GetMapping("/{id}/export/{format}")
     public ResponseEntity<byte[]> export(@PathVariable UUID id, @PathVariable String format) {
         ExportedFile file = policyService.export(id, format);

@@ -15,7 +15,7 @@
     <artifactId>pap-api-java</artifactId>
     <version>1.0.0</version>
     <name>PAP API (Java)</name>
-    <description>Java/Spring Boot implementation of the PAP backend, API-compatible with pap-api-net</description>
+    <description>Java/Spring Boot implementation of the PAP backend (XACML 3.0 policy administration)</description>
 
     <properties>
         <java.version>21</java.version>
@@ -75,6 +75,29 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <!-- The XACML engine is shared with pdp-api-java as a source folder. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>add-xacml-core</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>add-source</goal></goals>
+                        <configuration>
+                            <sources><source>${project.basedir}/../xacml-core-java/src/main/java</source></sources>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>add-xacml-core-tests</id>
+                        <phase>generate-test-sources</phase>
+                        <goals><goal>add-test-source</goal></goals>
+                        <configuration>
+                            <sources><source>${project.basedir}/../xacml-core-java/src/test/java</source></sources>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

@@ -124,9 +124,9 @@ export default function MainLayout() {
           permission: 'manage_policies',
         },
         {
-          label: 'Shared Rule Library',
+          label: 'Shared Library',
           icon: <BookmarkBorder />,
-          path: '/rule-templates',
+          path: '/shared-library',
           permission: 'manage_policies',
         },
         {

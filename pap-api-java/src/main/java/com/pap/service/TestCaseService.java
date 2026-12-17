@@ -8,8 +8,8 @@ import com.pap.domain.model.TestResult;
 import com.pap.json.EnumNames;
 import com.pap.repository.TestCaseRepository;
 import com.pap.security.CurrentUser;
-import com.pap.service.evaluation.EvaluationResult;
-import com.pap.service.evaluation.EvaluationService;
+import com.pap.service.xacml.EvaluationResult;
+import com.pap.service.xacml.EvaluationService;
 import com.pap.web.dto.Ids;
 import com.pap.web.dto.PagedResult;
 import com.pap.web.dto.testcase.RunTestCaseResponse;
@@ -81,11 +81,14 @@ public class TestCaseService {
 
         Instant executedAt = clock.instant();
         TestDecision decision = EnumNames.parseExact(TestDecision.class, evaluation.decision());
-        TestResult result = new TestResult(decision, evaluation.matchedPolicies(), executedAt);
+        TestResult result = new TestResult(decision, evaluation.matchedPolicies(), executedAt, evaluation.statusCode(),
+                evaluation.statusMessage(), evaluation.obligations(), evaluation.advice());
         testCase.setResult(result);
         testCase.setLastModifiedAt(executedAt);
         testCases.update(testCase);
-        return new RunTestCaseResponse(evaluation.decision(), evaluation.matchedPolicies(), executedAt);
+        return new RunTestCaseResponse(evaluation.decision(), evaluation.matchedPolicies(), executedAt, evaluation.statusCode(),
+                evaluation.statusMessage(), evaluation.obligations(), evaluation.advice(), evaluation.requestFormat(),
+                evaluation.responseXml());
     }
 
     private TestCase find(UUID id) {

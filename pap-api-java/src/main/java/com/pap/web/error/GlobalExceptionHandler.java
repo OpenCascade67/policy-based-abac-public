@@ -1,5 +1,7 @@
 package com.pap.web.error;
 
+import com.abac.xacml.XacmlInvalidException;
+import com.abac.xacml.XacmlXml;
 import com.pap.common.exception.ConflictException;
 import com.pap.common.exception.ForbiddenException;
 import com.pap.common.exception.NotFoundException;
@@ -54,6 +56,22 @@ public class GlobalExceptionHandler {
     ResponseEntity<ProblemDetail> handleValidation(ValidationException ex) {
         ProblemDetail problem = statusProblem(HttpStatus.BAD_REQUEST, "Validation failed");
         problem.setProperty("errors", ex.getErrors());
+        return respond(problem);
+    }
+
+    /** The document breaks XACML 3.0 rules: every issue (errors and warnings) with its location. */
+    @ExceptionHandler(XacmlInvalidException.class)
+    ResponseEntity<ProblemDetail> handleInvalidXacml(XacmlInvalidException ex) {
+        ProblemDetail problem = statusProblem(HttpStatus.BAD_REQUEST, "The policy is not valid XACML 3.0.");
+        problem.setProperty("issues", ex.issues());
+        return respond(problem);
+    }
+
+    /** XML (or JSON) that could not be read as a XACML document; each error names its line where known. */
+    @ExceptionHandler(XacmlXml.XacmlFormatException.class)
+    ResponseEntity<ProblemDetail> handleXacmlFormat(XacmlXml.XacmlFormatException ex) {
+        ProblemDetail problem = statusProblem(HttpStatus.BAD_REQUEST, "The file could not be read as XACML 3.0.");
+        problem.setProperty("errors", Map.of("content", ex.errors()));
         return respond(problem);
     }
 

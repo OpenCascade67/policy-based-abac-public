@@ -39,7 +39,8 @@ public class DecisionController {
     }
 
     @Operation(summary = "Decide one request",
-            description = "Body: {\"subject\": {...}, \"resource\": {...}, \"action\": {...}, \"environment\": {...}}")
+            description = "Body: PAP's simple JSON, {\"subject\": {...}, \"resource\": {...}, \"action\": {...}, \"environment\": {...}}, "
+                    + "or a XACML JSON Profile object, {\"Request\": {...}}. A body that cannot be read is Indeterminate.")
     @PostMapping
     public DecisionResponse decide(
             @PathVariable UUID domainId,
@@ -48,7 +49,7 @@ public class DecisionController {
             @RequestBody JsonNode request) {
         requireObject(request, "The request body");
         var scope = decisionService.scope(currentClient.get(), domainId, policyId);
-        return DecisionResponse.from(decisionService.evaluate(scope, request));
+        return DecisionResponse.from(decisionService.decide(scope, request));
     }
 
     @Operation(summary = "Decide several independent requests against the same policy snapshot")
@@ -61,7 +62,7 @@ public class DecisionController {
         List<JsonNode> requests = batch.requests();
         IntStream.range(0, requests.size()).forEach(i -> requireObject(requests.get(i), "requests[" + i + "]"));
         var scope = decisionService.scope(currentClient.get(), domainId, policyId);
-        return new BatchDecisionResponse(decisionService.evaluate(scope, requests).stream().map(DecisionResponse::from).toList());
+        return new BatchDecisionResponse(decisionService.decideAll(scope, requests).stream().map(DecisionResponse::from).toList());
     }
 
     private static void requireObject(JsonNode node, String what) {

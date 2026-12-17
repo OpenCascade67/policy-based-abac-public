@@ -21,7 +21,7 @@ public class PolicyStoreHealthIndicator implements HealthIndicator {
         Health.Builder health = status.available() ? Health.up() : Health.down();
         health.withDetail("domains", snapshot.domainCount())
                 .withDetail("policies", snapshot.policyCount())
-                .withDetail("sharedRules", snapshot.sharedRuleCount())
+                .withDetail("sharedItems", snapshot.sharedItemCount())
                 .withDetail("loadedAt", snapshot.loadedAt().toString());
         if (status.lastError() != null) health.withDetail("lastError", status.lastError());
         return health.build();

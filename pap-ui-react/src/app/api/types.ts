@@ -1,4 +1,4 @@
-// API DTO types — mirrors the .NET backend DTOs
+// API DTO types — mirror the pap-api-java DTOs
 
 export interface DomainRoleDto {
   domainId: string;
@@ -59,84 +59,55 @@ export interface DomainDto {
   lastModifiedAt: string;
 }
 
-export interface AttributeMatchDto {
-  attributeId: string;
-  matchFunction: 'Equals' | 'Contains' | 'GreaterThan' | 'LessThan' | 'Regex';
-  value: string | number | boolean;
-}
-
-export interface PolicyTargetDto {
-  subjects?: AttributeMatchDto[];
-  resources?: AttributeMatchDto[];
-  actions?: AttributeMatchDto[];
-  environments?: AttributeMatchDto[];
-}
-
-export interface PolicyConditionDto {
-  operator: 'AND' | 'OR';
-  conditions: (PolicyConditionDto | AttributeMatchDto)[];
-}
-
-export interface PolicyRuleDto {
-  ruleId: string;
-  effect: 'Permit' | 'Deny';
-  description?: string;
-  target?: PolicyTargetDto;
-  condition?: PolicyConditionDto;
-}
-
-export interface PolicyRuleReferenceDto {
-  type: 'inline' | 'shared';
-  sharedRuleId?: string;
-  inlineRule?: PolicyRuleDto;
-}
-
-export interface ObligationAttributeAssignmentDto {
-  attributeId: string;
-  value: string | number | boolean;
-  dataType?: string;
-}
-
-export interface ObligationDto {
-  obligationId: string;
-  fulfillOn: 'Permit' | 'Deny' | 'Both';
-  description?: string;
-  attributeAssignments: ObligationAttributeAssignmentDto[];
-}
-
-export interface PolicyDefinitionDto {
-  version: string;
-  policyId: string;
-  ruleCombiningAlgorithm: string;
-  rules: PolicyRuleDto[];
-  ruleReferences?: PolicyRuleReferenceDto[];
-  obligations?: ObligationDto[];
-}
+export * from './xacmlTypes';
+import type { XacmlDocument, XacmlRule, XacmlTarget, XacmlDesignator, XacmlAttributeValue, XacmlMatch, XacmlAnyOf, SharedComponentKind, XacmlResultNote } from './xacmlTypes';
 
 export interface PolicyDto {
   id: string;
   name: string;
   description: string;
-  policyDefinition: PolicyDefinitionDto;
+  /** The XACML 3.0 Policy or PolicySet. */
+  document: XacmlDocument;
   createdById?: string;
   lastModifiedById?: string;
   createdAt: string;
   lastModifiedAt: string;
 }
 
-export interface SharedRuleDto {
+export interface ImportPolicyResult {
+  policy: PolicyDto;
+  replaced: boolean;
+  warnings: string[];
+}
+
+interface SharedItemAudit {
   id: string;
   name: string;
   description: string;
-  category: string;
-  effect: 'Permit' | 'Deny';
-  target?: PolicyTargetDto;
-  condition?: PolicyConditionDto;
   usedByPolicies: string[];
   createdById?: string;
   lastModifiedById?: string;
   createdAt: string;
   lastModifiedAt: string;
+}
+
+export interface SharedRuleDto extends SharedItemAudit {
+  category: string;
+  effect: 'Permit' | 'Deny';
+  rule: XacmlRule;
+}
+
+export interface SharedTargetDto extends SharedItemAudit {
+  category: string;
+  target: XacmlTarget;
+}
+
+export interface SharedComponentDto extends SharedItemAudit {
+  kind: SharedComponentKind;
+  attribute?: XacmlDesignator;
+  value?: XacmlAttributeValue;
+  match?: XacmlMatch;
+  conditionGroup?: XacmlAnyOf;
 }
 
 export interface ScenarioDto {
@@ -151,10 +122,16 @@ export interface ScenarioDto {
   lastModifiedAt: string;
 }
 
+export type Decision = 'Permit' | 'Deny' | 'NotApplicable' | 'Indeterminate';
+
 export interface TestResultDto {
-  decision: 'Permit' | 'Deny' | 'NotApplicable' | 'Indeterminate';
+  decision: Decision;
   matchedPolicies: string[];
   executedAt: string;
+  statusCode?: string;
+  statusMessage?: string;
+  obligations: XacmlResultNote[];
+  advice: XacmlResultNote[];
 }
 
 export interface TestCaseDto {

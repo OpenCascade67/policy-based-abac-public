@@ -34,6 +34,10 @@ public abstract class JsonFileRepository<T> {
 
     protected abstract void assignId(T entity, UUID id);
 
+    /** Brings an entity stored in an older format up to date as it is read; it is saved in the new format with the next write. */
+    protected void upgrade(T entity) {
+    }
+
     /** All entities visible to the caller (scoped to the current domain for domain-owned types). */
     public List<T> findAll() {
         List<T> all = findAllUnscoped();
@@ -58,6 +62,7 @@ public abstract class JsonFileRepository<T> {
 
     public T add(T entity) {
         return store.<T, T>modify(fileName, listType, all -> {
+            all.forEach(this::upgrade);
             if (idOf(entity) == null) assignId(entity, UUID.randomUUID());
             Optional<UUID> currentDomain = domainProvider.currentDomainId();
             if (entity instanceof DomainScoped scoped && currentDomain.isPresent()) {
@@ -70,6 +75,7 @@ public abstract class JsonFileRepository<T> {
 
     public T update(T entity) {
         return store.<T, T>modify(fileName, listType, all -> {
+            all.forEach(this::upgrade);
             UUID id = idOf(entity);
             int index = indexOf(all, id);
             if (index < 0) throw new NoSuchElementException("Entity " + id + " not found.");
@@ -85,6 +91,7 @@ public abstract class JsonFileRepository<T> {
 
     public void deleteById(UUID id) {
         store.<T, Void>modify(fileName, listType, all -> {
+            all.forEach(this::upgrade);
             if (!all.removeIf(e -> id.equals(idOf(e)))) throw new NoSuchElementException("Entity " + id + " not found.");
             return null;
         });
@@ -92,12 +99,17 @@ public abstract class JsonFileRepository<T> {
 
     /** All entities regardless of domain. */
     protected List<T> findAllUnscoped() {
-        return store.read(fileName, listType);
+        List<T> all = store.read(fileName, listType);
+        all.forEach(this::upgrade);
+        return all;
     }
 
     /** Applies an in-place change to the full collection under the file's write lock. */
     protected <R> R modifyAll(Function<List<T>, R> change) {
-        return store.modify(fileName, listType, change);
+        return store.<T, R>modify(fileName, listType, all -> {
+            all.forEach(this::upgrade);
+            return change.apply(all);
+        });
     }
 
     private boolean isDomainScoped() {

@@ -16,11 +16,25 @@ import {
   Chip,
   TextField,
   Alert,
+  Checkbox,
+  FormControlLabel,
+  FormGroup,
 } from '@mui/material';
 import { Add, Edit, Delete, Lock } from '@mui/icons-material';
 import { rolesApi } from '../api/roles';
 import type { RoleDto } from '../api/types';
 import SlideOutDrawer from '../components/SlideOutDrawer';
+
+const PERMISSIONS: { id: string; label: string; help: string }[] = [
+  { id: 'manage_users', label: 'Manage Users', help: 'Add users and assign them roles' },
+  { id: 'manage_domains', label: 'Manage Domains', help: 'Create and change domains' },
+  { id: 'manage_roles', label: 'Manage Roles', help: 'Create and change custom roles' },
+  { id: 'manage_policies', label: 'Manage Policies', help: 'Policies, policy sets and the Shared Library' },
+  { id: 'test_policies', label: 'Test Policies', help: 'Run test cases against the policies' },
+  { id: 'manage_scenarios', label: 'Manage Scenarios', help: 'Create and change ABAC test scenarios' },
+];
+
+const EMPTY_FORM = { name: '', description: '', permissions: [] as string[] };
 
 export default function ManageUserRoles() {
   const [roles, setRoles] = useState<RoleDto[]>([]);
@@ -29,7 +43,7 @@ export default function ManageUserRoles() {
   const [saving, setSaving] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleDto | null>(null);
-  const [formData, setFormData] = useState({ name: '', description: '' });
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
@@ -43,10 +57,10 @@ export default function ManageUserRoles() {
   const handleOpenDrawer = (role?: RoleDto) => {
     if (role) {
       setEditingRole(role);
-      setFormData({ name: role.name, description: role.description });
+      setFormData({ name: role.name, description: role.description, permissions: role.permissions ?? [] });
     } else {
       setEditingRole(null);
-      setFormData({ name: '', description: '' });
+      setFormData(EMPTY_FORM);
     }
     setDrawerOpen(true);
   };
@@ -54,7 +68,7 @@ export default function ManageUserRoles() {
   const handleCloseDrawer = () => {
     setDrawerOpen(false);
     setEditingRole(null);
-    setFormData({ name: '', description: '' });
+    setFormData(EMPTY_FORM);
   };
 
   const handleSave = async () => {
@@ -76,18 +90,8 @@ export default function ManageUserRoles() {
     catch (err) { setError(err instanceof Error ? err.message : 'Failed to delete role'); }
   };
 
-  const getPermissionChips = (permissions: string[]) => {
-    const permissionLabels: Record<string, string> = {
-      manage_users: 'Manage Users',
-      manage_domains: 'Manage Domains',
-      manage_roles: 'Manage Roles',
-      manage_policies: 'Manage Policies',
-      test_policies: 'Test Policies',
-      manage_scenarios: 'Manage Scenarios',
-    };
-
-    return permissions.map(p => permissionLabels[p] || p);
-  };
+  const getPermissionChips = (permissions: string[]) =>
+    (permissions ?? []).map(p => PERMISSIONS.find(x => x.id === p)?.label ?? p);
 
   return (
     <Box>
@@ -201,11 +205,33 @@ export default function ManageUserRoles() {
             multiline
             rows={4}
           />
-          <Alert severity="info">
-            Custom roles can be assigned to users but do not automatically grant system
-            permissions. Contact your system administrator to configure permissions for custom
-            roles.
-          </Alert>
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Permissions</Typography>
+            <FormGroup>
+              {PERMISSIONS.map(p => (
+                <FormControlLabel
+                  key={p.id}
+                  control={
+                    <Checkbox
+                      checked={formData.permissions.includes(p.id)}
+                      onChange={e => setFormData({
+                        ...formData,
+                        permissions: e.target.checked
+                          ? [...formData.permissions, p.id]
+                          : formData.permissions.filter(x => x !== p.id),
+                      })}
+                    />
+                  }
+                  label={
+                    <Box>
+                      <Typography variant="body2">{p.label}</Typography>
+                      <Typography variant="caption" color="text.secondary">{p.help}</Typography>
+                    </Box>
+                  }
+                />
+              ))}
+            </FormGroup>
+          </Box>
         </Box>
       </SlideOutDrawer>
     </Box>

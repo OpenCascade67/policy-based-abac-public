@@ -1,11 +1,13 @@
 package com.pap.web.dto.policy;
 
-/** Body for creating or updating a policy. */
-public record PolicyRequest(String name, String description, PolicyDefinitionDto policyDefinition) {
+import com.abac.xacml.model.XacmlDocument;
+
+/** Body for creating or updating a policy or policy set. */
+public record PolicyRequest(String name, String description, XacmlDocument document) {
 
     public PolicyRequest {
         name = name == null ? "" : name;
         description = description == null ? "" : description;
-        policyDefinition = policyDefinition == null ? PolicyDefinitionDto.empty() : policyDefinition;
+        document = document == null ? new XacmlDocument() : document;
     }
 }

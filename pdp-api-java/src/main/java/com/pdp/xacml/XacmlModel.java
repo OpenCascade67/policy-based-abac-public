@@ -3,7 +3,8 @@ package com.pdp.xacml;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.pdp.evaluation.Decision;
+import com.abac.xacml.XacmlDecision;
+import com.abac.xacml.XacmlRequest;
 
 import java.util.List;
 
@@ -18,10 +19,10 @@ public final class XacmlModel {
     }
 
     /**
-     * @param input            the request in the evaluator's native form
+     * @param request          the individual decision request for the engine
      * @param includedInResult attributes the client asked to have echoed in the result
      */
-    record IndividualRequest(JsonNode input, List<Category> includedInResult) {
+    record IndividualRequest(XacmlRequest request, List<Category> includedInResult) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -30,9 +31,10 @@ public final class XacmlModel {
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public record Result(
-            @JsonProperty("Decision") Decision decision,
+            @JsonProperty("Decision") XacmlDecision decision,
             @JsonProperty("Status") Status status,
             @JsonProperty("Obligations") List<Obligation> obligations,
+            @JsonProperty("AssociatedAdvice") List<Obligation> advice,
             @JsonProperty("Category") List<Category> categories,
             @JsonProperty("PolicyIdentifierList") PolicyIdentifierList policyIdentifierList) {
     }
@@ -60,7 +62,9 @@ public final class XacmlModel {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AttributeAssignment(@JsonProperty("AttributeId") String attributeId,
                                       @JsonProperty("Value") JsonNode value,
-                                      @JsonProperty("DataType") String dataType) {
+                                      @JsonProperty("Category") String category,
+                                      @JsonProperty("DataType") String dataType,
+                                      @JsonProperty("Issuer") String issuer) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -75,7 +79,9 @@ public final class XacmlModel {
                             @JsonProperty("IncludeInResult") Boolean includeInResult) {
     }
 
-    public record PolicyIdentifierList(@JsonProperty("PolicyIdReference") List<IdReference> policyIdReferences) {
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public record PolicyIdentifierList(@JsonProperty("PolicyIdReference") List<IdReference> policyIdReferences,
+                                       @JsonProperty("PolicySetIdReference") List<IdReference> policySetIdReferences) {
     }
 
     public record IdReference(@JsonProperty("Id") String id, @JsonProperty("Version") String version) {

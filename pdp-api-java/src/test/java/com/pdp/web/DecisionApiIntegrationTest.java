@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,7 +34,30 @@ class DecisionApiIntegrationTest {
     private static final String DEFAULT_DOMAIN = "00000000-0000-0000-0000-000000000001";
     private static final String INACTIVE_DOMAIN = "22222222-2222-2222-2222-222222222222";
     private static final String UNKNOWN_DOMAIN = "33333333-3333-3333-3333-333333333333";
+    private static final String LIBRARY_DOMAIN = "11111111-1111-1111-1111-111111111111";
     private static final String ADMIN_POLICY_ID = "aaaaaaaa-0000-0000-0000-000000000001";
+
+    private static final String STRING = "http://www.w3.org/2001/XMLSchema#string";
+    private static final String STRING_EQUAL = "urn:oasis:names:tc:xacml:1.0:function:string-equal";
+    private static final String SUBJECT = "urn:oasis:names:tc:xacml:1.0:subject-category:access-subject";
+    private static final String ACTION = "urn:oasis:names:tc:xacml:3.0:attribute-category:action";
+
+    /**
+     * XACML documents in the library domain: a policy set refers to a policy whose target is a shared target and
+     * whose rule is a shared rule, which matches a shared value and gives advice.
+     */
+    private static final String LIBRARY_POLICIES = """
+            ,{"id": "bbbbbbbb-0000-0000-0000-000000000001", "domainId": "%1$s", "name": "Documents",
+              "document": {"kind": "policy", "policy": {"policyId": "urn:test:documents", "version": "1.0",
+                "ruleCombiningAlgId": "urn:oasis:names:tc:xacml:3.0:rule-combining-algorithm:deny-overrides",
+                "target": {"sharedTargetId": "cccccccc-0000-0000-0000-000000000002"},
+                "rules": [{"ruleId": "x", "sharedRuleId": "cccccccc-0000-0000-0000-000000000003"}]}}},
+             {"id": "bbbbbbbb-0000-0000-0000-000000000002", "domainId": "%1$s", "name": "Root Set",
+              "document": {"kind": "policySet", "policySet": {"policySetId": "urn:test:root",
+                "policyCombiningAlgId": "urn:oasis:names:tc:xacml:3.0:policy-combining-algorithm:deny-overrides",
+                "children": [{"kind": "policyIdReference", "reference": {"id": "urn:test:documents"}}]}}}
+            ]""".formatted(LIBRARY_DOMAIN);
+
 
     private static final String FULL_KEY = "full-access-key-0123456789";
     private static final String RESTRICTED_KEY = "restricted-key-0123456789";
@@ -54,6 +78,8 @@ class DecisionApiIntegrationTest {
                               "conditions": [{"attributeId": "subject.suspended", "matchFunction": "equals", "value": true}]}}]}}
             ]""".formatted(ADMIN_POLICY_ID, ADMIN_POLICY_ID, DEFAULT_DOMAIN);
 
+    private static final String ALL_POLICIES = POLICIES.substring(0, POLICIES.lastIndexOf(']')) + LIBRARY_POLICIES;
+
     @TempDir
     static Path dataFolder;
 
@@ -61,8 +87,26 @@ class DecisionApiIntegrationTest {
     static void properties(DynamicPropertyRegistry registry) {
         write("domains.json", """
                 [{"id": "%s", "name": "Default Domain", "status": "active"},
-                 {"id": "%s", "name": "Retired", "status": "inactive"}]""".formatted(DEFAULT_DOMAIN, INACTIVE_DOMAIN));
-        write("policies.json", POLICIES);
+                 {"id": "%s", "name": "Library", "status": "active"},
+                 {"id": "%s", "name": "Retired", "status": "inactive"}]""".formatted(DEFAULT_DOMAIN, LIBRARY_DOMAIN, INACTIVE_DOMAIN));
+        write("policies.json", ALL_POLICIES);
+        write("shared-components.json", """
+                [{"id": "cccccccc-0000-0000-0000-000000000001", "domainId": "%s", "kind": "value", "name": "Reader",
+                  "value": {"dataType": "%s", "value": "reader"}}]""".formatted(LIBRARY_DOMAIN, STRING));
+        write("shared-targets.json", """
+                [{"id": "cccccccc-0000-0000-0000-000000000002", "domainId": "%s", "name": "Read action",
+                  "target": {"anyOf": [{"allOf": [{"matches": [{"matchId": "%s", "value": {"dataType": "%s", "value": "read"},
+                    "designator": {"category": "%s", "attributeId": "urn:oasis:names:tc:xacml:1.0:action:action-id",
+                                   "dataType": "%s"}}]}]}]}}]""".formatted(LIBRARY_DOMAIN, STRING_EQUAL, STRING, ACTION, STRING));
+        write("shared-rules.json", """
+                [{"id": "cccccccc-0000-0000-0000-000000000003", "domainId": "%s", "name": "Readers",
+                  "rule": {"ruleId": "cccccccc-0000-0000-0000-000000000003", "effect": "permit",
+                    "target": {"anyOf": [{"allOf": [{"matches": [{"matchId": "%s",
+                      "value": {"sharedComponentId": "cccccccc-0000-0000-0000-000000000001"},
+                      "designator": {"category": "%s", "attributeId": "role", "dataType": "%s"}}]}]}]},
+                    "advice": [{"id": "urn:test:advice:welcome", "effect": "permit", "assignments": [{"attributeId": "message",
+                      "expression": {"kind": "value", "value": {"dataType": "%s", "value": "Welcome"}}}]}]}}]"""
+                .formatted(LIBRARY_DOMAIN, STRING_EQUAL, SUBJECT, STRING, STRING));
 
         registry.add("pdp.policy-store.folder", () -> dataFolder.toString());
         registry.add("pdp.policy-store.refresh-interval", () -> "0s");
@@ -76,6 +120,32 @@ class DecisionApiIntegrationTest {
 
     @Autowired
     private MockMvc mvc;
+
+    @Test
+    void evaluatesXacmlDocumentsWithTheSharedLibrary() throws Exception {
+        decide(LIBRARY_DOMAIN, """
+                {"subject": {"role": "reader"}, "action": {"action-id": "read"}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("Permit"))
+                .andExpect(jsonPath("$.matchedPolicies", hasItem("Root Set")))
+                .andExpect(jsonPath("$.advice[0].id").value("urn:test:advice:welcome"))
+                .andExpect(jsonPath("$.advice[0].assignments[0].value").value("Welcome"));
+        decide(LIBRARY_DOMAIN, """
+                {"subject": {"role": "reader"}, "action": {"action-id": "write"}}""")
+                .andExpect(jsonPath("$.decision").value("NotApplicable"));
+        decide(LIBRARY_DOMAIN, """
+                {"Request": {"AccessSubject": {"Attribute": [{"AttributeId": "role", "Value": "reader"}]},
+                  "Action": {"Attribute": [{"AttributeId": "urn:oasis:names:tc:xacml:1.0:action:action-id", "Value": "read"}]}}}""")
+                .andExpect(jsonPath("$.decision").value("Permit"));
+    }
+
+    @Test
+    void reportsUnreadableNativeRequestsAsIndeterminate() throws Exception {
+        decide(DEFAULT_DOMAIN, "{\"Request\": {\"Action\": {\"Attribute\": [{\"Value\": \"read\"}]}}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("Indeterminate"))
+                .andExpect(jsonPath("$.statusCode").value("urn:oasis:names:tc:xacml:1.0:status:syntax-error"));
+    }
 
     @Test
     void requiresApiKey() throws Exception {
@@ -95,8 +165,10 @@ class DecisionApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.decision").value("Permit"))
                 .andExpect(jsonPath("$.matchedPolicies", contains("Admin Access")))
-                .andExpect(jsonPath("$.obligations[0].obligationId").value("audit-log"))
-                .andExpect(jsonPath("$.obligations[0].fulfillOn").value("Permit"));
+                .andExpect(jsonPath("$.statusCode").value("urn:oasis:names:tc:xacml:1.0:status:ok"))
+                .andExpect(jsonPath("$.obligations[0].id").value("audit-log"))
+                .andExpect(jsonPath("$.obligations[0].assignments[0].attributeId").value("level"))
+                .andExpect(jsonPath("$.obligations[0].assignments[0].value").value("1"));
     }
 
     @Test
@@ -155,7 +227,7 @@ class DecisionApiIntegrationTest {
                 {"Request": {
                   "ReturnPolicyIdList": true,
                   "AccessSubject": {"Attribute": [
-                    {"AttributeId": "urn:oasis:names:tc:xacml:1.0:subject:role", "Value": "admin", "IncludeInResult": true}]},
+                    {"AttributeId": "role", "Value": "admin", "IncludeInResult": true}]},
                   "Action": {"Attribute": [{"AttributeId": "urn:oasis:names:tc:xacml:1.0:action:action-id", "Value": "read"}]}}}
                 """)
                 .andExpect(status().isOk())
@@ -201,12 +273,12 @@ class DecisionApiIntegrationTest {
                                "target": {"subjects": [{"attributeId": "role", "matchFunction": "equals", "value": "guest"}]}}]}}
                 ]""";
         try {
-            write("policies.json", POLICIES.substring(0, POLICIES.lastIndexOf(']')) + guestPolicy);
+            write("policies.json", ALL_POLICIES.substring(0, ALL_POLICIES.lastIndexOf(']')) + guestPolicy);
             decide(DEFAULT_DOMAIN, "{\"subject\": {\"role\": \"guest\"}}")
                     .andExpect(jsonPath("$.decision").value("Permit"))
                     .andExpect(jsonPath("$.matchedPolicies", contains("Guests Read")));
         } finally {
-            write("policies.json", POLICIES);
+            write("policies.json", ALL_POLICIES);
         }
     }
 
@@ -215,7 +287,8 @@ class DecisionApiIntegrationTest {
         mvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
-                .andExpect(jsonPath("$.components.policyStore.details.domains").value(2));
+                .andExpect(jsonPath("$.components.policyStore.details.domains").value(3))
+                .andExpect(jsonPath("$.components.policyStore.details.sharedItems").value(3));
     }
 
     private ResultActions decide(String domainId, String body) throws Exception {

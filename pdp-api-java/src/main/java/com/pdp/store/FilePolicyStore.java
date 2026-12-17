@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pdp.config.PdpProperties;
 import com.pdp.domain.model.Domain;
 import com.pdp.domain.model.Policy;
+import com.pdp.domain.model.SharedComponent;
 import com.pdp.domain.model.SharedRule;
+import com.pdp.domain.model.SharedTarget;
 import com.pdp.json.JsonSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,7 +24,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Reads policies, shared rules and domains from the PAP's JSON data folder (read-only).
+ * Reads policies, the Shared Library (rules, targets and components) and domains from the PAP's JSON data folder (read-only).
  * <p>
  * Files are re-checked at most once per refresh interval and reloaded when their size or modification time
  * changes. A load that fails (e.g. a file caught mid-write) keeps the previous snapshot and is retried on the
@@ -35,6 +37,8 @@ public class FilePolicyStore implements PolicyStore {
 
     static final String POLICIES_FILE = "policies.json";
     static final String SHARED_RULES_FILE = "shared-rules.json";
+    static final String SHARED_TARGETS_FILE = "shared-targets.json";
+    static final String SHARED_COMPONENTS_FILE = "shared-components.json";
     static final String DOMAINS_FILE = "domains.json";
 
     /** Size and modification time of each data file, used to detect changes cheaply. */
@@ -93,12 +97,14 @@ public class FilePolicyStore implements PolicyStore {
                     readList(DOMAINS_FILE, Domain.class),
                     readList(POLICIES_FILE, Policy.class),
                     readList(SHARED_RULES_FILE, SharedRule.class),
+                    readList(SHARED_TARGETS_FILE, SharedTarget.class),
+                    readList(SHARED_COMPONENTS_FILE, SharedComponent.class),
                     now);
             snapshot = loaded;
             loadedFingerprint = fingerprint;
             lastError = null;
-            log.info("Loaded {} policies, {} shared rules and {} domains from {}",
-                    loaded.policyCount(), loaded.sharedRuleCount(), loaded.domainCount(), folder);
+            log.info("Loaded {} policies, {} Shared Library items and {} domains from {}",
+                    loaded.policyCount(), loaded.sharedItemCount(), loaded.domainCount(), folder);
         } catch (IOException | RuntimeException e) {
             lastError = e.getMessage();
             log.warn("Could not load policy data from {}; keeping the previous snapshot: {}", folder, e.getMessage());
@@ -114,7 +120,7 @@ public class FilePolicyStore implements PolicyStore {
     }
 
     private Fingerprint fingerprint() {
-        return new Fingerprint(Stream.of(DOMAINS_FILE, POLICIES_FILE, SHARED_RULES_FILE)
+        return new Fingerprint(Stream.of(DOMAINS_FILE, POLICIES_FILE, SHARED_RULES_FILE, SHARED_TARGETS_FILE, SHARED_COMPONENTS_FILE)
                 .map(name -> stamp(folder.resolve(name)))
                 .toList());
     }

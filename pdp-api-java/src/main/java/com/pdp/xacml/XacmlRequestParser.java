@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.abac.xacml.XacmlIndeterminateException;
+import com.abac.xacml.XacmlRequest;
 import com.pdp.common.exception.BadRequestException;
 import com.pdp.xacml.XacmlModel.Attribute;
 import com.pdp.xacml.XacmlModel.Category;
@@ -19,18 +21,16 @@ import java.util.Optional;
 
 /**
  * Parses XACML 3.0 JSON Profile requests (shorthand categories and the {@code Category} array) and turns each
- * individual decision into the evaluator's native request:
- * <pre>{@code {"subject": {"<AttributeId>": <Value>, ...}, "resource": {...}, "action": {...}, "environment": {...}}}</pre>
- * Attribute ids are kept verbatim; a URN id is also available under its last segment
- * ({@code urn:...:subject:subject-id} as {@code subject-id}) unless the request sets that name explicitly.
- * Repeated attributes and array values form bags. Multiple decisions are supported through repeated category
+ * individual decision into a request for the XACML engine. Attribute ids are matched exactly, as XACML requires;
+ * a value without a DataType is a string, boolean, integer or double by its JSON type. Repeated attributes and
+ * array values form bags. Multiple decisions are supported through repeated category
  * instances (every combination is decided) and through {@code MultiRequests} references.
  */
 @Component
 public class XacmlRequestParser {
 
     /** One occurrence of a category in the request. */
-    private record CategoryInstance(String categoryId, String id, List<Attribute> attributes) {
+    private record CategoryInstance(String categoryId, String id, List<Attribute> attributes, JsonNode node) {
     }
 
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
@@ -70,7 +70,8 @@ public class XacmlRequestParser {
         if (categoryId == null || categoryId.isBlank()) throw new XacmlSyntaxException("Each Category must have a CategoryId.");
         List<Attribute> attributes = new ArrayList<>();
         member(node, "Attribute").ifPresent(a -> elements(a).forEach(attribute -> attributes.add(attribute(attribute))));
-        return new CategoryInstance(categoryId, member(node, "Id").map(JsonNode::asText).orElse(null), attributes);
+        return new CategoryInstance(XacmlCategories.SHORTHANDS.getOrDefault(categoryId, categoryId),
+                member(node, "Id").map(JsonNode::asText).orElse(null), attributes, node);
     }
 
     private static Attribute attribute(JsonNode node) {
@@ -138,43 +139,33 @@ public class XacmlRequestParser {
     }
 
     private static IndividualRequest toIndividualRequest(List<CategoryInstance> instances) {
-        ObjectNode input = NODES.objectNode();
+        XacmlRequest request = new XacmlRequest(XacmlRequest.FORMAT_XACML_JSON, false);
         Map<String, List<Attribute>> included = new LinkedHashMap<>();
         for (CategoryInstance instance : instances) {
-            ObjectNode category = input.withObjectProperty(XacmlCategories.nativeKey(instance.categoryId()));
-            instance.attributes().forEach(a -> addValue(category, a.attributeId(), a.value()));
+            try {
+                XacmlRequest.addJsonCategory(request, instance.categoryId(), canonical(instance.node()));
+            } catch (XacmlIndeterminateException e) {
+                throw new XacmlSyntaxException(e.getMessage());
+            }
             instance.attributes().stream()
                     .filter(a -> Boolean.TRUE.equals(a.includeInResult()))
                     .forEach(a -> included.computeIfAbsent(instance.categoryId(), k -> new ArrayList<>()).add(a));
         }
-        // Aliases go in last so an explicitly sent attribute always wins over a derived short name
-        for (CategoryInstance instance : instances) {
-            ObjectNode category = (ObjectNode) input.get(XacmlCategories.nativeKey(instance.categoryId()));
-            instance.attributes().forEach(a -> addShortNameAlias(category, a));
-        }
         List<Category> echoed = included.entrySet().stream().map(e -> new Category(e.getKey(), e.getValue())).toList();
-        return new IndividualRequest(input, echoed);
+        return new IndividualRequest(request, echoed);
     }
 
-    /** Repeated attribute ids accumulate into a bag (JSON array). */
-    private static void addValue(ObjectNode category, String attributeId, JsonNode value) {
-        JsonNode existing = category.get(attributeId);
-        if (existing == null) {
-            category.set(attributeId, value.deepCopy());
-            return;
-        }
-        ArrayNode bag = existing.isArray() ? (ArrayNode) existing : NODES.arrayNode().add(existing);
-        if (value.isArray()) bag.addAll((ArrayNode) value.deepCopy());
-        else bag.add(value.deepCopy());
-        category.set(attributeId, bag);
-    }
-
-    private static void addShortNameAlias(ObjectNode category, Attribute attribute) {
-        String id = attribute.attributeId();
-        int separator = id.lastIndexOf(':');
-        if (separator < 0 || separator == id.length() - 1) return;
-        String shortName = id.substring(separator + 1);
-        if (!category.has(shortName)) category.set(shortName, category.get(id).deepCopy());
+    /** The category with its Attribute member under the profile's exact names, which the engine reads. */
+    private static JsonNode canonical(JsonNode category) {
+        ObjectNode copy = NODES.objectNode();
+        ArrayNode attributes = copy.putArray("Attribute");
+        member(category, "Attribute").ifPresent(a -> elements(a).forEach(attribute -> {
+            ObjectNode out = attributes.addObject();
+            for (String name : List.of("AttributeId", "Value", "DataType", "Issuer")) {
+                member(attribute, name).ifPresent(v -> out.set(name, v));
+            }
+        }));
+        return copy;
     }
 
     private static List<JsonNode> elements(JsonNode node) {

@@ -49,6 +49,7 @@ public class RoleService {
         role.setName(request.name());
         role.setDescription(request.description());
         role.setSystemRole(false);
+        role.setPermissions(request.cleanPermissions());
         role.markCreated(clock.instant(), currentUser.userIdOrNull());
         return RoleDto.from(roles.add(role));
     }
@@ -58,6 +59,7 @@ public class RoleService {
         if (role.isSystemRole()) throw new ForbiddenException("System roles cannot be modified.");
         role.setName(request.name());
         role.setDescription(request.description());
+        role.setPermissions(request.cleanPermissions());
         role.markModified(clock.instant(), currentUser.userIdOrNull());
         return RoleDto.from(roles.update(role));
     }

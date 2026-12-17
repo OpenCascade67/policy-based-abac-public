@@ -12,7 +12,7 @@ import PolicyCreateEdit from './pages/PolicyCreateEdit';
 import TestPolicies from './pages/TestPolicies';
 import UserProfile from './pages/UserProfile';
 import AppSettings from './pages/AppSettings';
-import SharedRuleLibrary from './pages/SharedRuleLibrary';
+import SharedLibrary from './pages/SharedLibrary';
 import NotFound from './pages/NotFound';
 import { useAuth } from './context/AuthContext';
 import React, { useEffect, useState } from 'react';
@@ -97,8 +97,12 @@ export const router = createBrowserRouter([
         element: <AppSettings />,
       },
       {
+        path: 'shared-library',
+        element: <SharedLibrary />,
+      },
+      {
         path: 'rule-templates',
-        element: <SharedRuleLibrary />,
+        element: <Navigate to="/shared-library" replace />,
       },
     ],
   },

@@ -1,21 +1,28 @@
 package com.pdp.xacml;
 
+import com.abac.xacml.XacmlRequest;
+import com.abac.xacml.XacmlRequestAttribute;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pdp.common.exception.BadRequestException;
 import com.pdp.xacml.XacmlModel.ParsedRequest;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class XacmlRequestParserTest {
 
+    private static final String STRING = "http://www.w3.org/2001/XMLSchema#string";
+    private static final String INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
+
     private final ObjectMapper mapper = new ObjectMapper();
     private final XacmlRequestParser parser = new XacmlRequestParser();
 
     @Test
-    void mapsShorthandCategoriesToNativeRequest() throws Exception {
+    void readsShorthandCategoriesIntoEngineRequests() {
         ParsedRequest request = parse("""
                 {"Request": {
                   "ReturnPolicyIdList": true,
@@ -28,38 +35,39 @@ class XacmlRequestParserTest {
 
         assertThat(request.returnPolicyIdList()).isTrue();
         assertThat(request.individualRequests()).hasSize(1);
-        assertThat(request.individualRequests().getFirst().input()).isEqualTo(json("""
-                {"subject": {"urn:oasis:names:tc:xacml:1.0:subject:subject-id": "alice", "role": ["admin", "user"],
-                             "subject-id": "alice"},
-                 "action": {"id": "read"},
-                 "environment": {"hour": 9}}
-                """));
+        XacmlRequest engine = request.individualRequests().getFirst().request();
+        assertThat(engine.format()).isEqualTo(XacmlRequest.FORMAT_XACML_JSON);
+        assertThat(engine.attributes()).containsExactlyInAnyOrder(
+                new XacmlRequestAttribute(XacmlCategories.ACCESS_SUBJECT, "urn:oasis:names:tc:xacml:1.0:subject:subject-id", null, STRING, "alice"),
+                new XacmlRequestAttribute(XacmlCategories.ACCESS_SUBJECT, "role", null, STRING, "admin"),
+                new XacmlRequestAttribute(XacmlCategories.ACCESS_SUBJECT, "role", null, STRING, "user"),
+                new XacmlRequestAttribute(XacmlCategories.ACTION, "id", null, STRING, "read"),
+                new XacmlRequestAttribute(XacmlCategories.ENVIRONMENT, "hour", null, INTEGER, "9"));
         assertThat(request.individualRequests().getFirst().includedInResult())
                 .singleElement()
                 .satisfies(c -> assertThat(c.categoryId()).isEqualTo(XacmlCategories.ACCESS_SUBJECT));
     }
 
     @Test
-    void mergesRepeatedAttributesIntoBags() throws Exception {
+    void keepsDeclaredDataTypesAndIssuers() {
         ParsedRequest request = parse("""
                 {"Request": {"Category": [{"CategoryId": "urn:oasis:names:tc:xacml:3.0:attribute-category:resource",
-                  "Attribute": [{"AttributeId": "tag", "Value": "a"}, {"AttributeId": "tag", "Value": ["b", "c"]}]}]}}
+                  "Attribute": [{"AttributeId": "size", "Value": "12", "DataType": "integer", "Issuer": "dms"}]}]}}
                 """);
-        assertThat(request.individualRequests().getFirst().input().at("/resource/tag")).isEqualTo(json("[\"a\", \"b\", \"c\"]"));
+        assertThat(attributes(request, 0)).containsExactly(
+                new XacmlRequestAttribute(XacmlCategories.RESOURCE, "size", "dms", INTEGER, "12"));
     }
 
     @Test
-    void explicitAttributeWinsOverDerivedShortName() throws Exception {
+    void acceptsShorthandNamesAsCategoryIds() {
         ParsedRequest request = parse("""
-                {"Request": {"AccessSubject": {"Attribute": [
-                  {"AttributeId": "urn:example:role", "Value": "from-urn"},
-                  {"AttributeId": "role", "Value": "explicit"}]}}}
+                {"Request": {"Category": [{"CategoryId": "Resource", "Attribute": [{"AttributeId": "id", "Value": "doc"}]}]}}
                 """);
-        assertThat(request.individualRequests().getFirst().input().at("/subject/role").asText()).isEqualTo("explicit");
+        assertThat(attributes(request, 0)).extracting(XacmlRequestAttribute::category).containsExactly(XacmlCategories.RESOURCE);
     }
 
     @Test
-    void expandsRepeatedCategoriesIntoEveryCombination() throws Exception {
+    void expandsRepeatedCategoriesIntoEveryCombination() {
         ParsedRequest request = parse("""
                 {"Request": {
                   "AccessSubject": {"Attribute": [{"AttributeId": "id", "Value": "alice"}]},
@@ -69,12 +77,12 @@ class XacmlRequestParserTest {
                              {"Attribute": [{"AttributeId": "id", "Value": "write"}]}]}}
                 """);
         assertThat(request.individualRequests()).hasSize(4)
-                .extracting(r -> r.input().at("/resource/id").asText() + "/" + r.input().at("/action/id").asText())
+                .extracting(r -> text(r.request(), XacmlCategories.RESOURCE) + "/" + text(r.request(), XacmlCategories.ACTION))
                 .containsExactlyInAnyOrder("doc-1/read", "doc-1/write", "doc-2/read", "doc-2/write");
     }
 
     @Test
-    void buildsRequestsFromMultiRequestReferences() throws Exception {
+    void buildsRequestsFromMultiRequestReferences() {
         ParsedRequest request = parse("""
                 {"Request": {
                   "AccessSubject": {"Id": "s1", "Attribute": [{"AttributeId": "id", "Value": "alice"}]},
@@ -83,7 +91,7 @@ class XacmlRequestParserTest {
                   "MultiRequests": {"RequestReference": [{"ReferenceId": ["s1", "r2"]}]}}}
                 """);
         assertThat(request.individualRequests()).singleElement()
-                .satisfies(r -> assertThat(r.input().at("/resource/id").asText()).isEqualTo("doc-2"));
+                .satisfies(r -> assertThat(text(r.request(), XacmlCategories.RESOURCE)).isEqualTo("doc-2"));
     }
 
     @Test
@@ -93,6 +101,9 @@ class XacmlRequestParserTest {
                 .isInstanceOf(XacmlSyntaxException.class).hasMessageContaining("CategoryId");
         assertThatThrownBy(() -> parse("{\"Request\": {\"Action\": {\"Attribute\": [{\"AttributeId\": \"id\"}]}}}"))
                 .isInstanceOf(XacmlSyntaxException.class).hasMessageContaining("Value");
+        assertThatThrownBy(() -> parse("""
+                {"Request": {"Action": {"Attribute": [{"AttributeId": "id", "Value": "x", "DataType": "no-such-type"}]}}}"""))
+                .isInstanceOf(XacmlSyntaxException.class).hasMessageContaining("DataType");
         assertThatThrownBy(() -> parse("""
                 {"Request": {"Resource": {"Id": "r1", "Attribute": []},
                  "MultiRequests": {"RequestReference": [{"ReferenceId": ["missing"]}]}}}"""))
@@ -107,7 +118,16 @@ class XacmlRequestParserTest {
         assertThatThrownBy(() -> parser.parse(json(request), 3)).isInstanceOf(BadRequestException.class);
     }
 
-    private ParsedRequest parse(String body) throws Exception {
+    private static List<XacmlRequestAttribute> attributes(ParsedRequest request, int index) {
+        return request.individualRequests().get(index).request().attributes();
+    }
+
+    private static String text(XacmlRequest request, String category) {
+        return request.attributes().stream().filter(a -> a.category().equals(category))
+                .map(XacmlRequestAttribute::text).findFirst().orElse(null);
+    }
+
+    private ParsedRequest parse(String body) {
         return parser.parse(json(body), 100);
     }
 

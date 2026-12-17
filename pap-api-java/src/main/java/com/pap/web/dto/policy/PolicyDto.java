@@ -1,15 +1,17 @@
 package com.pap.web.dto.policy;
 
+import com.abac.xacml.model.XacmlDocument;
 import com.pap.domain.model.Policy;
 import com.pap.web.dto.Ids;
 
 import java.time.Instant;
 
+/** A stored policy or policy set; {@code document} is the XACML 3.0 Policy or PolicySet. */
 public record PolicyDto(
         String id,
         String name,
         String description,
-        PolicyDefinitionDto policyDefinition,
+        XacmlDocument document,
         String createdById,
         String lastModifiedById,
         Instant createdAt,
@@ -20,7 +22,7 @@ public record PolicyDto(
                 Ids.format(policy.getId()),
                 policy.getName(),
                 policy.getDescription(),
-                PolicyDefinitionDto.from(policy.getPolicyDefinition()),
+                policy.getDocument(),
                 Ids.format(policy.getCreatedById()),
                 Ids.format(policy.getLastModifiedById()),
                 policy.getCreatedAt(),

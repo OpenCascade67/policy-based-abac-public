@@ -1,303 +1,183 @@
-// Policy Creation/Edit page
+// Create or edit a XACML 3.0 policy or policy set: a form and an XML view of the same document.
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
-  Box,
-  Typography,
-  Button,
-  TextField,
-  Paper,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Alert,
-  CircularProgress,
+  Alert, Box, Button, CircularProgress, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
-import { Save, ArrowBack } from '@mui/icons-material';
+import { ArrowBack, FactCheck, Save, Sync } from '@mui/icons-material';
 import { policiesApi } from '../api/policies';
-import { sharedRulesApi } from '../api/sharedRules';
-import { ApiError } from '../api/client';
-import type { PolicyDto, PolicyDefinitionDto, PolicyRuleDto, PolicyRuleReferenceDto, ObligationDto, SharedRuleDto } from '../api/types';
-import { toFullDataType, toEnumDataType } from '../utils/xacml';
-
-import PolicyEditor from '../components/PolicyEditor';
-import ObligationsEditor from '../components/ObligationsEditor';
+import { xacmlApi } from '../api/xacml';
+import type { XacmlDocument, XacmlDocumentKind, XacmlIssue } from '../api/types';
+import { XacmlDataProvider } from '../components/xacml/XacmlContext';
+import { PolicyForm, PolicySetForm, describeError } from '../components/xacml/DocumentForms';
+import { IssuesList, XmlEditor, issuesOf } from '../components/xacml/XacmlPanels';
+import { newDocument, normalizeDocument } from '../components/xacml/model';
 
 export default function PolicyCreateEdit() {
+  return (
+    <XacmlDataProvider withDocuments>
+      <PolicyEditorPage />
+    </XacmlDataProvider>
+  );
+}
+
+function PolicyEditorPage() {
   const { policyId } = useParams();
+  const [search] = useSearchParams();
   const navigate = useNavigate();
   const isEditMode = !!policyId;
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [algorithm, setAlgorithm] = useState<PolicyDefinitionDto['ruleCombiningAlgorithm']>('permit-overrides');
-  const [ruleReferences, setRuleReferences] = useState<PolicyRuleReferenceDto[]>([]);
-  const [obligations, setObligations] = useState<ObligationDto[]>([]);
+  const [document, setDocument] = useState<XacmlDocument>(() =>
+    newDocument(search.get('kind') === 'PolicySet' ? 'PolicySet' : 'Policy'));
+  const [issues, setIssues] = useState<XacmlIssue[]>([]);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(isEditMode);
   const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState<'form' | 'xml'>('form');
+  const [xml, setXml] = useState('');
+  const [xmlDirty, setXmlDirty] = useState(false);
+  const [xmlWarnings, setXmlWarnings] = useState<string[]>([]);
 
-  const [sharedRules, setSharedRules] = useState<SharedRuleDto[]>([]);
+  useEffect(() => {
+    if (!policyId) return;
+    setLoading(true);
+    policiesApi.getById(policyId)
+      .then(p => { setName(p.name); setDescription(p.description); setDocument(normalizeDocument(p.document)); })
+      .catch(() => setError('Policy not found'))
+      .finally(() => setLoading(false));
+  }, [policyId]);
 
-  const loadSharedRules = useCallback(async () => {
+  const isSet = document.kind === 'PolicySet';
+  const noun = isSet ? 'Policy Set' : 'Policy';
+
+  const switchKind = (kind: XacmlDocumentKind | null) => {
+    if (!kind || kind === document.kind) return;
+    setDocument(newDocument(kind));
+    setIssues([]);
+  };
+
+  const showXml = async () => {
+    setTab('xml');
+    setXmlWarnings([]);
+    try { setXml(await xacmlApi.xml({ document })); setXmlDirty(false); }
+    catch (e) { setError(describeError(e)); }
+  };
+
+  const applyXml = async () => {
     try {
-      const data = await sharedRulesApi.getAll();
-      setSharedRules(data);
-    } catch {
-      // safe to ignore
+      const result = await xacmlApi.parse(xml);
+      if (!isEditMode || result.document.kind === document.kind) {
+        setDocument(normalizeDocument(result.document));
+        setXmlDirty(false);
+        setXmlWarnings(result.warnings);
+        setNotice('The XML was applied to the form.');
+      } else {
+        setError(`This is a ${document.kind === 'Policy' ? 'policy' : 'policy set'}; the XML must be one too.`);
+      }
+    } catch (e) {
+      setError(describeError(e));
     }
-  }, []);
+  };
 
-  useEffect(() => {
-    loadSharedRules();
-  }, [loadSharedRules]);
-
-  useEffect(() => {
-    if (isEditMode && policyId) {
-      setLoading(true);
-      policiesApi.getById(policyId)
-        .then(policy => {
-          setName(policy.name);
-          setDescription(policy.description);
-          const rawAlg = policy.policyDefinition.ruleCombiningAlgorithm || 'permit-overrides';
-          setAlgorithm(rawAlg.includes(':') ? rawAlg.split(':').pop()! as any : rawAlg as any);
-          
-          if (policy.policyDefinition.ruleReferences && policy.policyDefinition.ruleReferences.length > 0) {
-            setRuleReferences(policy.policyDefinition.ruleReferences);
-          } else if (policy.policyDefinition.rules && policy.policyDefinition.rules.length > 0) {
-            // Migrate inline rules
-            const refs: PolicyRuleReferenceDto[] = policy.policyDefinition.rules.map(rule => ({
-              type: 'inline',
-              inlineRule: rule,
-            }));
-            setRuleReferences(refs);
-          } else {
-            setRuleReferences([]);
-          }
-
-          if (policy.policyDefinition.obligations) {
-            // Ensure obligations use the correct dataType property name
-            const mappedObligations: ObligationDto[] = policy.policyDefinition.obligations.map(obl => ({
-              ...obl,
-              attributeAssignments: obl.attributeAssignments.map(attr => ({
-                ...attr,
-                dataType: (attr as any).dataType || (attr as any).DataType
-              }))
-            }));
-            setObligations(mappedObligations);
-          }
-        })
-        .catch(() => setError('Policy not found'))
-        .finally(() => setLoading(false));
-    }
-  }, [isEditMode, policyId]);
+  const validate = async () => {
+    try {
+      const found = await xacmlApi.validate(document);
+      setIssues(found);
+      setNotice(found.length === 0 ? 'No problems found.' : '');
+    } catch (e) { setError(describeError(e)); }
+  };
 
   const handleSave = async () => {
-    if (!name.trim()) {
-      setError('Policy name is required');
-      return;
-    }
-
-    if (ruleReferences.length === 0) {
-      setError('At least one rule is required');
-      return;
-    }
-
+    if (!name.trim()) { setError(`${noun} name is required`); return; }
+    if (tab === 'xml' && xmlDirty) { setError('Apply the XML to the form, or discard it by switching back, before saving.'); return; }
     setSaving(true);
+    setError('');
     try {
-      // The backend will handle expanding rules from ruleReferences. 
-      // We pass the resolved rules if necessary, but actually the .NET DTO requires Rules array
-      // so let's populate Rules from inline rules and let the backend do whatever with shared rules.
-      // Wait, let's just populate resolvedRules from our sharedRules state.
-      const resolvedRules: PolicyRuleDto[] = ruleReferences.map((ref, index) => {
-        if (ref.type === 'shared' && ref.sharedRuleId) {
-          const sharedRule = sharedRules.find(r => r.id === ref.sharedRuleId);
-          if (sharedRule) {
-            return {
-              ruleId: sharedRule.id, // using shared rule id directly aligns with .NET DTO
-              effect: sharedRule.effect,
-              description: sharedRule.description,
-              target: sharedRule.target,
-            };
-          }
-        } else if (ref.type === 'inline' && ref.inlineRule) {
-          return ref.inlineRule;
-        }
-        return {
-          ruleId: `rule-${index}-${Date.now()}`,
-          effect: 'Deny',
-          description: 'Invalid rule reference',
-        };
-      });
-
-      const policyDefinition: PolicyDefinitionDto = {
-        version: '3.0',
-        policyId: isEditMode ? policyId! : `policy-${Date.now()}`,
-        ruleCombiningAlgorithm: algorithm.includes(':') 
-          ? algorithm 
-          : `urn:oasis:names:tc:xacml:3.0:rule-combining-algorithm:${algorithm}`,
-        rules: resolvedRules,
-        ruleReferences: ruleReferences,
-        obligations: obligations.length > 0 ? obligations.map(obl => ({
-          ...obl,
-          attributeAssignments: obl.attributeAssignments.map(attr => ({
-            ...attr,
-            dataType: toEnumDataType((attr as any).dataType || (attr as any).DataType)
-          }))
-        })) : undefined,
-      };
-
-      const payload: any = {
-        id: isEditMode ? policyId : undefined,
-        name,
-        description,
-        policyDefinition,
-      };
-
-      if (isEditMode) {
-        await policiesApi.update(policyId!, payload);
-      } else {
-        await policiesApi.create(payload);
-      }
+      const payload = { name, description, document };
+      if (isEditMode) await policiesApi.update(policyId!, payload);
+      else await policiesApi.create(payload);
       navigate('/policies');
-    } catch (err) {
-      console.error('Save error:', err);
-      let errorMsg = 'Failed to save policy';
-      if (err instanceof ApiError) {
-        const details = err.details as any;
-        if (details.errors) {
-          const validationErrors = Object.entries(details.errors)
-            .map(([field, msgs]) => `${field}: ${(msgs as string[]).join(', ')}`)
-            .join(' | ');
-          errorMsg = `${err.message}: ${validationErrors}`;
-        } else {
-          errorMsg = `${err.message} (${err.status}): ${JSON.stringify(err.details)}`;
-        }
-      } else if (err instanceof Error) {
-        errorMsg = err.message;
-      }
-      setError(errorMsg);
+    } catch (e) {
+      setIssues(issuesOf(e));
+      setError(describeError(e));
       setSaving(false);
     }
   };
 
   if (loading) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
-        <CircularProgress />
-      </Box>
-    );
+    return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}><CircularProgress /></Box>;
   }
 
   return (
     <Box>
-      <Button
-        startIcon={<ArrowBack />}
-        onClick={() => navigate('/policies')}
-        sx={{ mb: 2 }}
-      >
-        Back to Policies
-      </Button>
+      <Button startIcon={<ArrowBack />} onClick={() => navigate('/policies')} sx={{ mb: 2 }}>Back to Policies</Button>
 
       <Typography variant="h4" gutterBottom sx={{ fontWeight: 600 }}>
-        {isEditMode ? 'Edit Policy' : 'Create New Policy'}
+        {isEditMode ? `Edit ${noun}` : `Create ${noun}`}
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
-        Define XACML 3.0 compliant access control policies with rules and conditions
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+        {isSet
+          ? 'A XACML 3.0 policy set combines policies and other policy sets, defined here or referred to by id and version.'
+          : 'A XACML 3.0 policy: a target, rules (defined here or from the Shared Library), obligations and advice.'}
       </Typography>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>
-          {error}
-        </Alert>
-      )}
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+      <Box sx={{ mb: issues.length ? 2 : 0 }}><IssuesList issues={issues} /></Box>
 
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <Stack spacing={3}>
         <Paper sx={{ p: 3 }}>
-          <Typography variant="h6" gutterBottom>
-            Policy Information
-          </Typography>
-
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
-            <TextField
-              label="Policy Name"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              fullWidth
-              required
-            />
-
-            <TextField
-              label="Description"
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-              fullWidth
-              multiline
-              rows={3}
-            />
-
-            <FormControl fullWidth>
-              <InputLabel>Rule Combining Algorithm</InputLabel>
-              <Select
-                value={algorithm}
-                label="Rule Combining Algorithm"
-                onChange={e =>
-                  setAlgorithm(e.target.value as PolicyDefinitionDto['ruleCombiningAlgorithm'])
-                }
-              >
-                <MenuItem value="permit-overrides">Permit Overrides</MenuItem>
-                <MenuItem value="deny-overrides">Deny Overrides</MenuItem>
-                <MenuItem value="first-applicable">First Applicable</MenuItem>
-              </Select>
-            </FormControl>
-
-            <Alert severity="info">
-              <strong>Combining Algorithms:</strong>
-              <ul style={{ margin: '8px 0', paddingLeft: '24px' }}>
-                <li>
-                  <strong>Permit Overrides:</strong> If any rule permits, the result is Permit
-                </li>
-                <li>
-                  <strong>Deny Overrides:</strong> If any rule denies, the result is Deny
-                </li>
-                <li>
-                  <strong>First Applicable:</strong> Use the decision of the first applicable rule
-                </li>
-              </ul>
-            </Alert>
-          </Box>
+          <Stack spacing={2}>
+            {!isEditMode && (
+              <ToggleButtonGroup exclusive size="small" value={document.kind} onChange={(_, k) => switchKind(k)}>
+                <ToggleButton value="Policy">Policy</ToggleButton>
+                <ToggleButton value="PolicySet">Policy set</ToggleButton>
+              </ToggleButtonGroup>
+            )}
+            <TextField label={`${noun} name`} value={name} onChange={e => setName(e.target.value)} fullWidth required
+              helperText="The name the PAP shows; the XACML id is set below." />
+            <TextField label="Description" value={description} onChange={e => setDescription(e.target.value)} fullWidth multiline rows={2} />
+          </Stack>
         </Paper>
 
         <Paper sx={{ p: 3 }}>
-          <PolicyEditor 
-            rules={[]} 
-            onChange={() => {}}
-            ruleReferences={ruleReferences}
-            onRuleReferencesChange={setRuleReferences}
-            policyId={policyId}
-            sharedRules={sharedRules}
-            onSharedRulesChange={loadSharedRules}
-          />
-        </Paper>
-
-        <Paper sx={{ p: 3 }}>
-          <ObligationsEditor
-            obligations={obligations}
-            onChange={setObligations}
-          />
+          <Tabs value={tab} onChange={(_, v) => (v === 'xml' ? showXml() : setTab('form'))} sx={{ mb: 2 }}>
+            <Tab value="form" label="Form" />
+            <Tab value="xml" label="XML" />
+          </Tabs>
+          {tab === 'form' ? (
+            isSet
+              ? <PolicySetForm policySet={document.policySet!} onChange={policySet => setDocument({ kind: 'PolicySet', policySet })} />
+              : <PolicyForm policy={document.policy!} onChange={policy => setDocument({ kind: 'Policy', policy })} />
+          ) : (
+            <Stack spacing={1.5}>
+              <Typography variant="body2" color="text.secondary">
+                Edit the XACML 3.0 XML and apply it to the form, or switch back to the form to discard the changes.
+              </Typography>
+              {xmlWarnings.length > 0 && (
+                <Alert severity="warning"><ul style={{ margin: 0, paddingLeft: 20 }}>{xmlWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul></Alert>
+              )}
+              <XmlEditor value={xml} readOnly={false} height={560} onChange={v => { setXml(v); setXmlDirty(true); }} />
+              <Box>
+                <Button variant="outlined" startIcon={<Sync />} disabled={!xmlDirty} onClick={applyXml}>Apply XML to form</Button>
+              </Box>
+            </Stack>
+          )}
         </Paper>
 
         <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-          <Button variant="outlined" onClick={() => navigate('/policies')} disabled={saving}>
-            Cancel
-          </Button>
-          <Button variant="contained" startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <Save />} onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving...' : (isEditMode ? 'Update Policy' : 'Create Policy')}
+          <Button variant="outlined" onClick={() => navigate('/policies')} disabled={saving}>Cancel</Button>
+          <Button variant="outlined" startIcon={<FactCheck />} onClick={validate} disabled={saving}>Validate</Button>
+          <Button variant="contained" startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <Save />}
+            onClick={handleSave} disabled={saving}>
+            {saving ? 'Saving...' : isEditMode ? `Update ${noun}` : `Create ${noun}`}
           </Button>
         </Box>
-      </Box>
+      </Stack>
     </Box>
   );
 }
